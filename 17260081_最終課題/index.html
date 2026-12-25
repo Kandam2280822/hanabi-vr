@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>夏の夜の川辺 〜手持ち花火とホタル〜</title>
+    <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+    <style>
+      #hud-guide {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: rgba(10, 18, 36, 0.85);
+        color: #fff;
+        padding: 12px 24px;
+        border-radius: 30px;
+        border: 1px solid rgba(255, 255, 255, 0.3);
+        font-family: sans-serif;
+        font-size: 15px;
+        text-align: center;
+        pointer-events: none;
+        z-index: 999;
+        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+        white-space: nowrap;
+      }
+      #firework-badge {
+        display: block;
+        font-size: 12px;
+        color: #ffd54f;
+        margin-top: 4px;
+      }
+    </style>
+    <script>
+      const FIREWORK_TYPES = [
+        {
+          name: '情熱の赤花火（単色）',
+          tipColor: '#ff5252',
+          phases: [
+            { light: '#ff5252', sparks: ['#ff5252', '#ff8a80', '#ffcdd2', '#ffffff'] }
+          ]
+        },
+        {
+          name: '幻想の青花火（単色）',
+          tipColor: '#448aff',
+          phases: [
+            { light: '#448aff', sparks: ['#448aff', '#82b1ff', '#80d8ff', '#ffffff'] }
+          ]
+        },
+        {
+          name: '蛍火の緑花火（単色）',
+          tipColor: '#69f0ae',
+          phases: [
+            { light: '#69f0ae', sparks: ['#69f0ae', '#b9f6ca', '#ccff90', '#ffffff'] }
+          ]
+        },
+        {
+          name: '赤から黄色に変わる変色花火',
+          tipColor: '#ff7043',
+          phases: [
+            { light: '#ff5252', sparks: ['#ff5252', '#ff8a80', '#ffab91', '#ffffff'] },
+            { light: '#ffd740', sparks: ['#ffd740', '#ffff00', '#fff59d', '#ffffff'] }
+          ]
+        },
+        {
+          name: '青からピンクに変わる変色花火',
+          tipColor: '#7c4dff',
+          phases: [
+            { light: '#40c4ff', sparks: ['#40c4ff', '#80d8ff', '#448aff', '#ffffff'] },
+            { light: '#ff4081', sparks: ['#ff4081', '#ff80ab', '#f8bbd0', '#ffffff'] }
+          ]
+        },
+        {
+          name: '七色変化のスペシャル花火',
+          tipColor: '#e040fb',
+          phases: [
+            { light: '#69f0ae', sparks: ['#69f0ae', '#b9f6ca', '#ffffff'] },
+            { light: '#448aff', sparks: ['#448aff', '#82b1ff', '#ffffff'] },
+            { light: '#ffab00', sparks: ['#ffd740', '#ffab00', '#fff59d', '#ffffff'] }
+          ]
+        }
+      ];
+
+      AFRAME.registerComponent('firework-experience', {
+        init: function () {
+          this.state = 'EMPTY';
+          this.currentFirework = null;
+          this.currentPhaseIndex = 0;
+
+          this.burnTimer = null;
+          this.phaseTimers = [];
+          this.sparkInterval = null;
+
+          this.handFirework = document.querySelector('#hand-firework');
+          this.fireworkTip = document.querySelector('#firework-tip');
+          this.sparkLight = document.querySelector('#spark-light');
+          this.sparkContainer = document.querySelector('#spark-container');
+          this.vrGuideText = document.querySelector('#vr-guide-text');
+          this.hudMain = document.querySelector('#hud-main');
+          this.hudBadge = document.querySelector('#firework-badge');
+
+          this.bagEl = document.querySelector('#firework-bag');
+          this.candleEl = document.querySelector('#candle');
+          this.bucketEl = document.querySelector('#bucket');
+
+          // 1. 花火の袋をクリック
+          this.bagEl.addEventListener('click', () => {
+            if (this.state === 'EMPTY') {
+              const randomIndex = Math.floor(Math.random() * FIREWORK_TYPES.length);
+              this.currentFirework = FIREWORK_TYPES[randomIndex];
+              this.currentPhaseIndex = 0;
+
+              this.state = 'UNLIT';
+              this.handFirework.setAttribute('visible', true);
+              this.fireworkTip.setAttribute('color', this.currentFirework.tipColor);
+              this.fireworkTip.setAttribute('emissive', '#000000');
+
+              this.updateGuide(
+                '真ん中の「ろうそく」をクリックして火をつけよう！',
+                `所持中：${this.currentFirework.name}`,
+                'Click Candle to Light!'
+              );
+            } else if (this.state === 'BURNT') {
+              this.updateGuide(
+                '先に右の「バケツ」に燃えカスを捨てよう！',
+                '燃え尽きた花火を持っています',
+                'Throw into Bucket first!'
+              );
+            } else {
+              this.updateGuide(
+                'すでに花火を持っています。ろうそくで点火しよう！',
+                `所持中：${this.currentFirework.name}`,
+                'Click Candle to Light!'
+              );
+            }
+          });
+
+          // 2. ろうそくをクリック
+          this.candleEl.addEventListener('click', () => {
+            if (this.state === 'UNLIT') {
+              this.igniteFirework();
+            } else if (this.state === 'EMPTY') {
+              this.updateGuide(
+                '先に左の「花火の袋」から花火を取ろう！',
+                '手ぶらです',
+                'Click Red Bag first!'
+              );
+            } else if (this.state === 'LIT') {
+              this.updateGuide(
+                '花火が燃えています！色の変化を楽しもう（約30秒）',
+                `燃焼中：${this.currentFirework.name}`,
+                'Enjoy the Firework!'
+              );
+            } else if (this.state === 'BURNT') {
+              this.updateGuide(
+                'この花火は消えました。右の「バケツ」に捨てよう！',
+                '燃え尽きました',
+                'Click Bucket to throw away!'
+              );
+            }
+          });
+
+          // 3. バケツをクリック
+          this.bucketEl.addEventListener('click', () => {
+            if (this.state !== 'EMPTY') {
+              this.extinguishFirework();
+              this.handFirework.setAttribute('visible', false);
+              this.state = 'EMPTY';
+              this.currentFirework = null;
+              this.updateGuide(
+                'バケツに捨てました！左の「袋」から新しい花火を取れます',
+                '次はどんな花火が出るかな？',
+                'Click Red Bag for next!'
+              );
+            } else {
+              this.updateGuide(
+                '手に何も持っていません。左の「袋」をクリック！',
+                '手ぶらです',
+                'Click Red Bag!'
+              );
+            }
+          });
+        },
+
+        igniteFirework: function () {
+          this.state = 'LIT';
+          this.currentPhaseIndex = 0;
+          const totalDuration = 30000;
+          const phases = this.currentFirework.phases;
+
+          this.applyPhase(0);
+          this.updateGuide(
+            '点火！パチパチと火花が散っています（約30秒間）',
+            `燃焼中：${this.currentFirework.name}`,
+            'Burning... (30s)'
+          );
+
+          if (phases.length > 1) {
+            const stepTime = totalDuration / phases.length;
+            for (let i = 1; i < phases.length; i++) {
+              const t = setTimeout(() => {
+                if (this.state === 'LIT') {
+                  this.applyPhase(i);
+                  this.updateGuide(
+                    '花火の色が変化しました！',
+                    `燃焼中：${this.currentFirework.name}`,
+                    'Color Changed!'
+                  );
+                }
+              }, stepTime * i);
+              this.phaseTimers.push(t);
+            }
+          }
+
+          this.sparkInterval = setInterval(() => {
+            this.spawnSpark();
+            this.spawnSpark();
+            const flicker = 1.3 + Math.random() * 1.2;
+            this.sparkLight.setAttribute('intensity', flicker.toFixed(2));
+          }, 65);
+
+          this.burnTimer = setTimeout(() => {
+            this.finishBurning();
+          }, totalDuration);
+        },
+
+        applyPhase: function (index) {
+          this.currentPhaseIndex = index;
+          const phase = this.currentFirework.phases[index];
+
+          this.fireworkTip.setAttribute('color', phase.light);
+          this.fireworkTip.setAttribute('emissive', phase.light);
+          this.fireworkTip.setAttribute('emissiveIntensity', '2.2');
+          this.sparkLight.setAttribute('color', phase.light);
+          this.sparkLight.setAttribute('intensity', '1.8');
+        },
+
+        spawnSpark: function () {
+          if (!this.currentFirework) return;
+          const phase = this.currentFirework.phases[this.currentPhaseIndex];
+          const colors = phase.sparks;
+          const color = colors[Math.floor(Math.random() * colors.length)];
+
+          const spark = document.createElement('a-sphere');
+          const radius = 0.004 + Math.random() * 0.0055;
+
+          spark.setAttribute('radius', radius);
+          spark.setAttribute('color', color);
+          spark.setAttribute('material', 'shader: flat');
+          spark.setAttribute('position', '0 0 0');
+
+          const angle = Math.random() * Math.PI * 2;
+          const spread = 0.16 + Math.random() * 0.36;
+          const tx = Math.cos(angle) * spread;
+          const ty = -0.15 - Math.random() * 0.36;
+          const tz = Math.sin(angle) * spread;
+          const dur = 260 + Math.floor(Math.random() * 240);
+
+          spark.setAttribute('animation__move', {
+            property: 'position',
+            to: `${tx.toFixed(3)} ${ty.toFixed(3)} ${tz.toFixed(3)}`,
+            dur: dur,
+            easing: 'easeOutQuad'
+          });
+          spark.setAttribute('animation__scale', {
+            property: 'scale',
+            to: '0.1 0.1 0.1',
+            dur: dur,
+            easing: 'linear'
+          });
+
+          this.sparkContainer.appendChild(spark);
+
+          setTimeout(() => {
+            if (spark.parentNode) {
+              spark.parentNode.removeChild(spark);
+            }
+          }, dur + 20);
+        },
+
+        finishBurning: function () {
+          this.extinguishFirework();
+          this.state = 'BURNT';
+          this.fireworkTip.setAttribute('color', '#263238');
+          this.fireworkTip.setAttribute('emissive', '#000000');
+          this.updateGuide(
+            '花火が消えました。右の「バケツ」をクリックして捨てよう！',
+            '燃え尽きました（バケツへ）',
+            'Finished! Throw into Bucket'
+          );
+        },
+
+        extinguishFirework: function () {
+          if (this.burnTimer) {
+            clearTimeout(this.burnTimer);
+            this.burnTimer = null;
+          }
+          this.phaseTimers.forEach((t) => clearTimeout(t));
+          this.phaseTimers = [];
+
+          if (this.sparkInterval) {
+            clearInterval(this.sparkInterval);
+            this.sparkInterval = null;
+          }
+          this.sparkLight.setAttribute('intensity', '0');
+          while (this.sparkContainer.firstChild) {
+            this.sparkContainer.removeChild(this.sparkContainer.firstChild);
+          }
+        },
+
+        updateGuide: function (jpMsg, badgeMsg, vrMsg) {
+          if (this.hudMain) this.hudMain.textContent = jpMsg;
+          if (this.hudBadge) this.hudBadge.textContent = badgeMsg;
+          if (this.vrGuideText) this.vrGuideText.setAttribute('value', vrMsg);
+        }
+      });
+
+      AFRAME.registerComponent('firefly-field', {
+        schema: {
+          count: { type: 'int', default: 24 }
+        },
+        init: function () {
+          for (let i = 0; i < this.data.count; i++) {
+            this.createFirefly();
+          }
+        },
+        createFirefly: function () {
+          const fly = document.createElement('a-sphere');
+          fly.setAttribute('radius', '0.025');
+          fly.setAttribute('color', '#ccff90');
+          fly.setAttribute('material', 'shader: flat; transparent: true; opacity: 0.9');
+
+          const startPos = this.getRandomPos();
+          fly.setAttribute('position', `${startPos.x} ${startPos.y} ${startPos.z}`);
+
+          const moveNext = () => {
+            const next = this.getRandomPos();
+            const dur = 3500 + Math.floor(Math.random() * 4500);
+            fly.setAttribute('animation__fly', {
+              property: 'position',
+              to: `${next.x} ${next.y} ${next.z}`,
+              dur: dur,
+              easing: 'easeInOutSine'
+            });
+            setTimeout(moveNext, dur);
+          };
+
+          const blinkDur = 1200 + Math.floor(Math.random() * 1800);
+          fly.setAttribute('animation__glow', {
+            property: 'material.opacity',
+            from: 0.1,
+            to: 0.95,
+            dir: 'alternate',
+            loop: true,
+            dur: blinkDur,
+            easing: 'easeInOutSine'
+          });
+
+          this.el.appendChild(fly);
+          setTimeout(moveNext, Math.random() * 2000);
+        },
+        getRandomPos: function () {
+          const x = (Math.random() - 0.5) * 18;
+          const y = 0.5 + Math.random() * 2.8;
+          const z = -2.0 - Math.random() * 14;
+          return { x: x.toFixed(2), y: y.toFixed(2), z: z.toFixed(2) };
+        }
+      });
+
+      AFRAME.registerComponent('candle-flicker', {
+        tick: function (time) {
+          const scaleY = 1 + Math.sin(time * 0.015) * 0.12;
+          const scaleXZ = 1 + Math.cos(time * 0.02) * 0.06;
+          this.el.object3D.scale.set(scaleXZ, scaleY, scaleXZ);
+        }
+      });
+    </script>
+  </head>
+
+  <body>
+    <div id="hud-guide">
+      <span id="hud-main">左の「花火の袋」をクリックして花火を取ろう！</span>
+      <span id="firework-badge">袋の中には単色や変色花火がランダムに入っています</span>
+    </div>
+
+    <a-scene
+      firework-experience
+      cursor="rayOrigin: mouse"
+      raycaster="objects: .clickable"
+      background="color: #050914"
+      fog="type: exponential; color: #050914; density: 0.035"
+      renderer="colorManagement: true"
+      stats
+    >
+      <a-light type="ambient" color="#1e2d4a" intensity="0.6"></a-light>
+      <a-light type="directional" color="#6c8cd5" intensity="0.4" position="5 12 -15"></a-light>
+
+      <!-- ==================== 夜空と満月 ==================== -->
+      <a-sky color="#050914"></a-sky>
+      <a-sphere
+        position="6 11 -28"
+        radius="1.6"
+        color="#fffde7"
+        material="shader: flat; fog: false"
+      ></a-sphere>
+
+      <!-- ==================== 田舎の夜の川辺の背景 ==================== -->
+      <a-box position="0 -0.25 1" width="40" height="0.5" depth="8" color="#1a2416" roughness="1"></a-box>
+      <a-box position="0 -0.15 -2.9" width="40" height="0.4" depth="0.4" color="#37474f" roughness="0.9"></a-box>
+
+      <a-plane
+        position="0 -0.25 -10"
+        rotation="-90 0 0"
+        width="50"
+        height="14"
+        color="#091526"
+        metalness="0.6"
+        roughness="0.25"
+      ></a-plane>
+
+      <a-box position="0 -0.2 -20" width="50" height="0.8" depth="8" color="#121a10"></a-box>
+      <a-cone position="-10 2.5 -26" radius-bottom="9" radius-top="0.5" height="6" color="#0a1018"></a-cone>
+      <a-cone position="2 3.2 -28" radius-bottom="11" radius-top="0.5" height="7.5" color="#080d14"></a-cone>
+      <a-cone position="13 2.2 -25" radius-bottom="8" radius-top="0.5" height="5.5" color="#0a1018"></a-cone>
+
+      <a-entity position="-2.2 0 -2.6">
+        <a-cone position="0 0.35 0" radius-bottom="0.15" radius-top="0.01" height="0.7" color="#1b3018"></a-cone>
+        <a-cone position="0.2 0.3 0.1" radius-bottom="0.12" radius-top="0.01" height="0.6" color="#233d1f"></a-cone>
+        <a-cone position="-0.15 0.25 0.15" radius-bottom="0.1" radius-top="0.01" height="0.5" color="#162914"></a-cone>
+      </a-entity>
+      <a-entity position="2.3 0 -2.5">
+        <a-cone position="0 0.4 0" radius-bottom="0.18" radius-top="0.01" height="0.8" color="#1b3018"></a-cone>
+        <a-cone position="-0.2 0.3 0.1" radius-bottom="0.12" radius-top="0.01" height="0.6" color="#233d1f"></a-cone>
+      </a-entity>
+
+      <!-- ==================== ランダムに飛び交うホタル ==================== -->
+      <a-entity firefly-field="count: 24"></a-entity>
+
+      <!-- ==================== 操作できる3つの仕掛け ==================== -->
+      <!-- 【1】左：花火の入った袋 -->
+      <a-entity id="firework-bag" position="-0.65 0.15 -1.1" rotation="0 25 0">
+        <!-- クリックしやすい透明な当たり判定ボックス -->
+        <a-box class="clickable" position="0 0.08 0" width="0.45" height="0.55" depth="0.45" material="opacity: 0; transparent: true"></a-box>
+        <a-box class="clickable" width="0.28" height="0.3" depth="0.14" color="#d32f2f" roughness="0.8"></a-box>
+        <a-box position="0 0.16 0" width="0.3" height="0.04" depth="0.16" color="#b71c1c"></a-box>
+        <a-cylinder position="-0.06 0.24 0" radius="0.008" height="0.22" rotation="0 0 8" color="#ffeb3b"></a-cylinder>
+        <a-cylinder position="0 0.25 0.02" radius="0.008" height="0.24" rotation="3 0 -2" color="#4caf50"></a-cylinder>
+        <a-cylinder position="0.06 0.24 -0.02" radius="0.008" height="0.22" rotation="-4 0 -10" color="#29b6f6"></a-cylinder>
+        <a-text
+          value="Firework Bag\n[Click to Pick]"
+          position="0 0.48 0"
+          align="center"
+          color="#ffffff"
+          width="1.4"
+        ></a-text>
+      </a-entity>
+
+      <!-- 【2】中央付近：点火用のろうそく -->
+      <a-entity id="candle" position="0 0 -1.2">
+        <!-- クリックしやすい透明な当たり判定ボックス -->
+        <a-box class="clickable" position="0 0.2 0" width="0.4" height="0.5" depth="0.4" material="opacity: 0; transparent: true"></a-box>
+        <a-cylinder position="0 0.02 0" radius="0.12" height="0.04" color="#cfd8dc" metalness="0.5"></a-cylinder>
+        <a-cylinder class="clickable" position="0 0.14 0" radius="0.045" height="0.22" color="#fff8e1"></a-cylinder>
+        <a-cylinder position="0 0.26 0" radius="0.004" height="0.03" color="#212121"></a-cylinder>
+        <a-sphere
+          candle-flicker
+          position="0 0.29 0"
+          radius="0.022"
+          scale="0.8 1.5 0.8"
+          color="#ff9800"
+          material="shader: flat"
+        ></a-sphere>
+        <a-light type="point" color="#ff9800" intensity="1.2" distance="4" position="0 0.35 0"></a-light>
+        <a-text
+          value="Candle\n[Click to Light]"
+          position="0 0.55 0"
+          align="center"
+          color="#ffcc80"
+          width="1.4"
+        ></a-text>
+      </a-entity>
+
+      <!-- 【3】右：水の入ったバケツ -->
+      <a-entity id="bucket" position="0.65 0 -1.1" rotation="0 -25 0">
+        <!-- クリックしやすい透明な当たり判定ボックス -->
+        <a-box class="clickable" position="0 0.22 0" width="0.48" height="0.55" depth="0.48" material="opacity: 0; transparent: true"></a-box>
+        <a-cone
+          class="clickable"
+          position="0 0.18 0"
+          radius-bottom="0.14"
+          radius-top="0.19"
+          height="0.36"
+          open-ended="true"
+          side="double"
+          color="#546e7a"
+          metalness="0.6"
+          roughness="0.4"
+        ></a-cone>
+        <a-circle position="0 0.01 0" rotation="-90 0 0" radius="0.14" color="#37474f"></a-circle>
+        <a-circle
+          position="0 0.28 0"
+          rotation="-90 0 0"
+          radius="0.175"
+          color="#29b6f6"
+          opacity="0.7"
+          transparent="true"
+          metalness="0.3"
+        ></a-circle>
+        <a-text
+          value="Water Bucket\n[Click to Dispose]"
+          position="0 0.55 0"
+          align="center"
+          color="#81d4fa"
+          width="1.4"
+        ></a-text>
+      </a-entity>
+
+      <!-- ==================== プレイヤー視点 ＆ 階層構造（手に持つ花火） ==================== -->
+      <a-entity id="rig" position="0 0 0">
+        <a-camera position="0 1.55 0" look-controls wasd-controls="enabled: false">
+          <a-text
+            id="vr-guide-text"
+            hide-on-enter-ar
+            value="Click Red Bag to Pick a Firework!"
+            position="0 -0.45 -1.2"
+            align="center"
+            color="#ffffff"
+            width="1.3"
+          ></a-text>
+
+          <a-entity
+            id="hand-firework"
+            position="0.25 -0.25 -0.55"
+            rotation="-35 -15 10"
+            visible="false"
+          >
+            <a-cylinder position="0 0 0" radius="0.006" height="0.35" color="#d7ccc8"></a-cylinder>
+            <a-cylinder
+              id="firework-tip"
+              position="0 0.22 0"
+              radius="0.009"
+              height="0.12"
+              color="#ff5252"
+            ></a-cylinder>
+            <a-entity id="spark-container" position="0 0.28 0"></a-entity>
+            <a-light
+              id="spark-light"
+              type="point"
+              color="#ff9100"
+              intensity="0"
+              distance="6"
+              position="0 0.28 0"
+            ></a-light>
+          </a-entity>
+        </a-camera>
+
+        <a-entity laser-controls="hand: right" raycaster="objects: .clickable; far: 10"></a-entity>
+        <a-entity laser-controls="hand: left" raycaster="objects: .clickable; far: 10"></a-entity>
+      </a-entity>
+    </a-scene>
+  </body>
+</html>
+
